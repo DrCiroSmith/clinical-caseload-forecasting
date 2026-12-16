@@ -62,13 +62,13 @@ Jupyter is published on 127.0.0.1:8888 only. MySQL is not published to the host.
 | Naive persistence | last observed value | 9.44 | 8.60 | 23.1% |
 | Moving average | mean of last 4 weeks | 6.41 | 5.25 | 14.4% |
 | Linear trend | first order fit | 10.10 | 9.32 | 24.9% |
-| SARIMA | (1,1,1)(1,0,0)[12] | pending | pending | pending |
+| SARIMA | (1,1,1)(1,0,0)[12], AIC 738.3, BIC 749.5 | 7.56 | 6.50 | 17.7% |
 
-ADF statistic on the 136 training weeks: -3.195 (11 lags chosen by AIC), below the 5% critical value of about -2.89, so the series is stationary at the 5% level.
+ADF statistic on the 136 training weeks: -3.195 (p = 0.020), so the series is stationary at the 5% level.
 
-The baseline errors and the ADF statistic above were recomputed from the current code. The SARIMA row is filled in by the next run of `scripts/run_sarima_benchmark.py`, which also writes `reports/sarima_benchmark_summary.json` and the figures.
+All numbers above come from `scripts/run_sarima_benchmark.py` and are written to `reports/sarima_benchmark_summary.json` on every run.
 
-**How to read the comparison.** The seasonal term in the current SARIMA uses a 12 week period, while the data has a 52 week annual cycle, so the model is not set up to capture the yearly pattern. The 4 week moving average is a strong baseline on this holdout, and I report whichever model actually wins rather than tune the holdout until SARIMA does.
+**How I read these results.** SARIMA beats the naive and linear baselines, but the 4 week moving average has the lowest error on this holdout. The seasonal term in the current SARIMA uses a 12 week period, while the data has a 52 week annual cycle, so the model does not capture the yearly pattern. What SARIMA adds over the moving average is a 95% forecast interval. I report this as is rather than tune the holdout until SARIMA wins.
 
 ## Known limitations and next steps
 

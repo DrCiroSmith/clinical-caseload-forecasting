@@ -431,18 +431,18 @@ def create_social_preview(metrics):
     
     draw.rectangle([(100, 290), (620, 520)], fill="#0B1120", outline="#1E293B", width=1)
     draw.text((130, 320), "TIME-SERIES METHODOLOGY", fill="#14B8A6")
-    draw.text((130, 360), "• Augmented Dickey-Fuller Stationarity Test", fill="#E2E8F0")
-    draw.text((130, 400), "• 52-Week Additive Seasonal Decomposition", fill="#E2E8F0")
-    draw.text((130, 440), "• SARIMA(1,1,1)(1,0,0)[12] vs three baselines", fill="#E2E8F0")
-    draw.text((130, 480), "• Residual ACF diagnostics on the holdout", fill="#E2E8F0")
+    draw.text((130, 360), "- Augmented Dickey-Fuller Stationarity Test", fill="#E2E8F0")
+    draw.text((130, 400), "- 52-Week Additive Seasonal Decomposition", fill="#E2E8F0")
+    draw.text((130, 440), "- SARIMA(1,1,1)(1,0,0)[12] vs three baselines", fill="#E2E8F0")
+    draw.text((130, 480), "- Residual ACF diagnostics on the holdout", fill="#E2E8F0")
 
     draw.rectangle([(660, 290), (1180, 520)], fill="#0B1120", outline="#10B981", width=1)
     draw.text((690, 320), "EMPIRICAL RESULTS (20-WEEK TEST)", fill="#10B981")
     m = metrics["model_comparison"]
-    draw.text((690, 360), f"• SARIMA RMSE: {m['sarima_1_1_1_12']['rmse']:.2f} (naive {m['naive_persistence']['rmse']:.2f}, 4-week MA {m['moving_average_4w']['rmse']:.2f})", fill="#E2E8F0")
-    draw.text((690, 400), f"• SARIMA MAE: {m['sarima_1_1_1_12']['mae']:.2f} | MAPE: {m['sarima_1_1_1_12']['mape_pct']:.1f}%", fill="#E2E8F0")
-    draw.text((690, 440), "• 95% Confidence Shaded Forecast Cones", fill="#E2E8F0")
-    draw.text((690, 480), "• Synthetic data only, no patient records", fill="#E2E8F0")
+    draw.text((690, 360), f"- SARIMA RMSE: {m['sarima_1_1_1_12']['rmse']:.2f} (naive {m['naive_persistence']['rmse']:.2f}, 4-week MA {m['moving_average_4w']['rmse']:.2f})", fill="#E2E8F0")
+    draw.text((690, 400), f"- SARIMA MAE: {m['sarima_1_1_1_12']['mae']:.2f} | MAPE: {m['sarima_1_1_1_12']['mape_pct']:.1f}%", fill="#E2E8F0")
+    draw.text((690, 440), "- 95% Confidence Shaded Forecast Cones", fill="#E2E8F0")
+    draw.text((690, 480), "- Synthetic data only, no patient records", fill="#E2E8F0")
 
     draw.text((100, 550), "Roi Castrellon | github.com/DrCiroSmith/clinical-caseload-forecasting", fill="#64748B")
 

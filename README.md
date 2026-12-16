@@ -25,7 +25,7 @@ Weekly procedure volume in an outpatient surgery setting moves with seasons, hol
 ## What it does
 
 1. **Synthetic data generation** (`scripts/generate_synthetic_clinical_data.py`): weekly counts for surgical procedures, routine procedures, preventive visits and emergency triage, with annual seasonality, a 2% yearly growth drift, holiday dips and Gaussian noise. Seeded, so every run is reproducible.
-2. **Statistical benchmark** (`scripts/run_sarima_benchmark.py`): builds a 156 week series, runs the Augmented Dickey Fuller test, fits SARIMA(1,1,1)(1,0,0)[12] with statsmodels, and scores it against naive persistence, a 4 week moving average and a linear trend using RMSE, MAE and MAPE.
+2. **Statistical benchmark** (`scripts/run_sarima_benchmark.py`): builds a 156 week series, runs the Augmented Dickey Fuller test, fits three seasonal models with statsmodels (SARIMA(0,1,1)(0,1,1)[52], a regression with ARIMA errors on 52 week Fourier terms plus a holiday flag, and the original SARIMA(1,1,1)(1,0,0)[12]), and scores them against naive persistence, a 4 week moving average and a linear trend using RMSE, MAE and MAPE.
 3. **Diagnostics and figures**: additive decomposition with a 52 week period, residual ACF, a 4 panel diagnostic figure, a walk forward animation and a machine readable report in `reports/sarima_benchmark_summary.json`.
 4. **Containerized workspace** (`docker-compose.yml`): a Jupyter container with pandas, statsmodels, scikit learn, openpyxl and the MySQL connector, next to a MySQL 8.0 container for storing cleaned weekly tables.
 5. **CI** (`.github/workflows/ci.yml`): GitHub Actions runs the benchmark and the test suite on every push and pull request.
@@ -42,7 +42,7 @@ weekly series (CSV in data/, ignored by git)
 ADF test + 52 week decomposition
         |
         v
-SARIMA vs baselines on a 20 week holdout
+seasonal models vs baselines on a 20 week holdout
         |
         v
 reports/*.json + assets/*.png, *.gif, *.svg
@@ -62,19 +62,28 @@ Jupyter is published on 127.0.0.1:8888 only. MySQL is not published to the host.
 | Naive persistence | last observed value | 9.44 | 8.60 | 23.1% |
 | Moving average | mean of last 4 weeks | 6.41 | 5.25 | 14.4% |
 | Linear trend | first order fit | 10.10 | 9.32 | 24.9% |
-| SARIMA | (1,1,1)(1,0,0)[12], AIC 738.3, BIC 749.5 | 7.56 | 6.50 | 17.7% |
+| SARIMA, 12 week season | (1,1,1)(1,0,0)[12], AIC 738.3, BIC 749.5 | 7.56 | 6.50 | 17.7% |
+| SARIMAX, 52 week Fourier | 1 Fourier pair + holiday flag, ARMA(1,1) errors, constant and trend, AIC 760.7, BIC 784.0 | 4.63 | 3.54 | 9.8% |
+| **SARIMA, 52 week season** | **(0,1,1)(0,1,1)[52], AIC 486.7, BIC 494.0** | **2.60** | **2.10** | **5.5%** |
 
 ADF statistic on the 136 training weeks: -3.195 (p = 0.020), so the series is stationary at the 5% level.
 
 All numbers above come from `scripts/run_sarima_benchmark.py` and are written to `reports/sarima_benchmark_summary.json` on every run.
 
-**How I read these results.** SARIMA beats the naive and linear baselines, but the 4 week moving average has the lowest error on this holdout. The seasonal term in the current SARIMA uses a 12 week period, while the data has a 52 week annual cycle, so the model does not capture the yearly pattern. What SARIMA adds over the moving average is a 95% forecast interval. I report this as is rather than tune the holdout until SARIMA wins.
+**How I read these results.** The first version of this benchmark used a 12 week seasonal period on data with a 52 week annual cycle, and the 4 week moving average beat it. Refitting with a yearly season changes the result: SARIMA(0,1,1)(0,1,1)[52] has the lowest holdout error (RMSE 2.60 against 6.41 for the moving average), and the 52 week Fourier model is second (RMSE 4.63).
+
+Caveats I want a reviewer to see:
+
+- The Fourier model was chosen by training AIC across 24 candidates (1 to 4 Fourier pairs, with or without the holiday flag, three ARMA orders), never by holdout error.
+- The holiday flag marks mid December to mid January, which is close to how the synthetic generator builds its holiday dip. On real data that flag would need to come from a real calendar, and the gain may be smaller.
+- With 136 training weeks, the [52] model has under three full seasons. statsmodels warns that it has too few observations to estimate seasonal starting parameters, so treat its fit as fragile.
+- AIC is not comparable across these rows, because seasonal differencing changes the sample the likelihood is computed on. Compare them on the holdout columns only.
+- This is one 20 week split on synthetic data. It shows the pipeline works, not that the model would win on a real clinic's volume.
 
 ## Known limitations and next steps
 
-- Model a 52 week season properly (seasonal period 52 or Fourier terms as exogenous regressors) and re-run the comparison.
 - Add a loader that writes the weekly tables into MySQL with a defined schema. Today the MySQL service is provisioned, but loading data into it is a manual notebook step.
-- Use rolling origin evaluation over several holdout windows instead of a single split.
+- Use rolling origin evaluation over several holdout windows instead of a single split, so the [52] result is tested on more than one window.
 
 ## Run it
 

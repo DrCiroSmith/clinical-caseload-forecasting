@@ -39,6 +39,32 @@
       "mape_pct": 17.7,
       "aic": 738.27,
       "bic": 749.48
+    },
+    "sarimax_fourier_52": {
+      "rmse": 2.88,
+      "mae": 2.51,
+      "mape_pct": 6.66,
+      "aic": 751.78,
+      "bic": 775.08,
+      "spec": {
+        "fourier_pairs": 1,
+        "holiday_flag": true,
+        "arima_order": [
+          1,
+          0,
+          1
+        ],
+        "trend": "constant + linear"
+      },
+      "selected_by": "lowest training AIC over 24 candidates"
+    },
+    "sarima_0_1_1_x_0_1_1_52": {
+      "rmse": 2.6,
+      "mae": 2.1,
+      "mape_pct": 5.48,
+      "aic": 486.73,
+      "bic": 493.99
     }
-  }
+  },
+  "lowest_holdout_rmse": "sarima_0_1_1_x_0_1_1_52"
 }

@@ -96,3 +96,13 @@ def test_sarima_benchmark_summary_structure():
     assert "sarima_1_1_1_12" in comparison
     assert comparison["sarima_1_1_1_12"]["rmse"] > 0.0
     assert comparison["sarima_1_1_1_12"]["mae"] > 0.0
+
+
+def test_yearly_seasonal_models_reported():
+    summary_path = REPO_ROOT / "reports" / "sarima_benchmark_summary.json"
+    data = json.loads(summary_path.read_text(encoding="utf-8"))
+    comparison = data["model_comparison"]
+    assert "sarimax_fourier_52" in comparison
+    spec = comparison["sarimax_fourier_52"]["spec"]
+    assert spec["fourier_pairs"] >= 1
+    assert data["lowest_holdout_rmse"] in comparison

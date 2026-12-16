@@ -61,6 +61,59 @@ def generate_36m_clinical_data(num_weeks=156, seed=42):
 
 
 # ---------------------------------------------------------------------------
+# 1b. YEARLY SEASONALITY FEATURES (52 week period)
+# ---------------------------------------------------------------------------
+def holiday_flag(dates):
+    """Calendar flag for weeks starting Dec 15 through Jan 14 (year end holidays)."""
+    dates = pd.DatetimeIndex(dates)
+    md = dates.month * 100 + dates.day
+    return ((md >= 1215) | (md <= 114)).astype(float)
+
+
+def fourier_terms(t, period=52.0, k_terms=2):
+    cols = []
+    for k in range(1, k_terms + 1):
+        cols.append(np.sin(2 * np.pi * k * t / period))
+        cols.append(np.cos(2 * np.pi * k * t / period))
+    return np.column_stack(cols)
+
+
+def build_exog(t, dates, k_terms, holiday):
+    x = fourier_terms(np.asarray(t, dtype=float), 52.0, k_terms)
+    if holiday:
+        x = np.column_stack([x, holiday_flag(dates)])
+    return x
+
+
+# Candidate specs. The winner is chosen by AIC on the training weeks only,
+# never by holdout error, so the holdout stays a fair test.
+FOURIER_GRID = [
+    (k, hol, order)
+    for k in (1, 2, 3, 4)
+    for hol in (False, True)
+    for order in ((1, 0, 0), (1, 0, 1), (2, 0, 0))
+]
+
+
+def fit_fourier_model(y, t, dates, k_terms, holiday, order):
+    model = SARIMAX(y, exog=build_exog(t, dates, k_terms, holiday), order=order, trend="ct")
+    return model.fit(disp=False)
+
+
+def select_fourier_spec(y, t, dates):
+    best = None
+    for k_terms, holiday, order in FOURIER_GRID:
+        try:
+            res = fit_fourier_model(y, t, dates, k_terms, holiday, order)
+        except Exception as exc:  # keep going if one candidate fails to converge
+            print(f"skip K={k_terms} holiday={holiday} order={order}: {exc}")
+            continue
+        if best is None or res.aic < best[0]:
+            best = (res.aic, k_terms, holiday, order, res)
+    return best
+
+
+# ---------------------------------------------------------------------------
 # 2. RUN STATISTICAL BENCHMARKS
 # ---------------------------------------------------------------------------
 def run_statistical_benchmark(df):
@@ -97,6 +150,28 @@ def run_statistical_benchmark(df):
     sarima_preds = sarima_forecast_res.predicted_mean
     sarima_ci = sarima_forecast_res.conf_int(alpha=0.05)
 
+    # 5. Seasonal SARIMA at the true yearly period: (0,1,1)(0,1,1)[52]
+    dates = pd.DatetimeIndex(df["encounter_week"])
+    t_all = np.arange(n)
+    airline = None
+    try:
+        airline_fit = SARIMAX(train, order=(0, 1, 1), seasonal_order=(0, 1, 1, 52)).fit(disp=False)
+        airline = {
+            "preds": np.asarray(airline_fit.get_forecast(steps=20).predicted_mean),
+            "aic": float(airline_fit.aic), "bic": float(airline_fit.bic),
+        }
+    except Exception as exc:
+        print(f"SARIMA(0,1,1)(0,1,1)[52] failed: {exc}")
+
+    # 6. Regression with ARIMA errors: 52 week Fourier terms (+ optional holiday flag)
+    _, k_best, hol_best, order_best, fourier_fit = select_fourier_spec(train, t_all[:train_n], dates[:train_n])
+    fourier_fc = fourier_fit.get_forecast(
+        steps=20, exog=build_exog(t_all[train_n:], dates[train_n:], k_best, hol_best))
+    fourier_preds = np.asarray(fourier_fc.predicted_mean)
+    fourier_ci = np.asarray(fourier_fc.conf_int(alpha=0.05))
+    fourier_spec = {"fourier_pairs": k_best, "holiday_flag": bool(hol_best),
+                    "arima_order": list(order_best), "trend": "constant + linear"}
+
     def calc_metrics(actual, pred):
         rmse = float(np.sqrt(np.mean((actual - pred) ** 2)))
         mae = float(np.mean(np.abs(actual - pred)))
@@ -126,14 +201,28 @@ def run_statistical_benchmark(df):
                 **calc_metrics(test, sarima_preds),
                 "aic": round(float(sarima_fit.aic), 2),
                 "bic": round(float(sarima_fit.bic), 2)
+            },
+            "sarimax_fourier_52": {
+                **calc_metrics(test, fourier_preds),
+                "aic": round(float(fourier_fit.aic), 2),
+                "bic": round(float(fourier_fit.bic), 2),
+                "spec": fourier_spec,
+                "selected_by": "lowest training AIC over %d candidates" % len(FOURIER_GRID)
             }
         }
     }
+    if airline is not None:
+        metrics["model_comparison"]["sarima_0_1_1_x_0_1_1_52"] = {
+            **calc_metrics(test, airline["preds"]),
+            "aic": round(airline["aic"], 2), "bic": round(airline["bic"], 2)
+        }
+    ranked = sorted(metrics["model_comparison"].items(), key=lambda kv: kv[1]["rmse"])
+    metrics["lowest_holdout_rmse"] = ranked[0][0]
 
     report_path = REPORTS_DIR / "sarima_benchmark_summary.json"
     report_path.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     print(f"✅ Generated benchmark report: {report_path}")
-    return metrics, train, test, sarima_preds, sarima_ci
+    return metrics, train, test, fourier_preds, fourier_ci, fourier_spec
 
 
 # ---------------------------------------------------------------------------
@@ -222,11 +311,11 @@ def create_hero_svg(metrics):
     <rect x="330" y="0" width="100" height="24" rx="4" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.1)"/>
     <text x="380" y="16" fill="#94A3B8" font-family="-apple-system, sans-serif" font-size="11" font-weight="500" text-anchor="middle">statsmodels</text>
 
-    <rect x="440" y="0" width="130" height="24" rx="4" fill="rgba(16,185,129,0.1)" stroke="#10B981"/>
-    <text x="505" y="16" fill="#34D399" font-family="-apple-system, sans-serif" font-size="11" font-weight="600" text-anchor="middle">SARIMA RMSE: __SARIMA_RMSE__</text>
+    <rect x="440" y="0" width="170" height="24" rx="4" fill="rgba(16,185,129,0.1)" stroke="#10B981"/>
+    <text x="525" y="16" fill="#34D399" font-family="-apple-system, sans-serif" font-size="11" font-weight="600" text-anchor="middle">52w SARIMAX RMSE: __SARIMA_RMSE__</text>
   </g>
 </svg>"""
-    sarima_rmse = metrics["model_comparison"]["sarima_1_1_1_12"]["rmse"]
+    sarima_rmse = metrics["model_comparison"]["sarimax_fourier_52"]["rmse"]
     svg_content = svg_content.replace("__SARIMA_RMSE__", f"{sarima_rmse:.2f}")
     (ASSETS_DIR / "hero.svg").write_text(svg_content, encoding="utf-8")
     print("✅ Created assets/hero.svg")
@@ -236,6 +325,8 @@ def create_hero_svg(metrics):
 # 4. VISUAL ASSET: SEASONAL DECOMPOSITION & EVAL (300 DPI PNG)
 # ---------------------------------------------------------------------------
 def create_diagnostic_figure(series, train, test, sarima_preds, sarima_ci, metrics):
+    spec = metrics["model_comparison"]["sarimax_fourier_52"]["spec"]
+    model_label = "SARIMAX, %d Fourier pairs (52w)%s" % (spec["fourier_pairs"], " + holiday flag" if spec["holiday_flag"] else "")
     plt.style.use("dark_background")
     fig, axes = plt.subplots(2, 2, figsize=(16, 10), facecolor="#0B1120")
     
@@ -254,14 +345,14 @@ def create_diagnostic_figure(series, train, test, sarima_preds, sarima_ci, metri
     
     ax1.plot(t_train, train, color="#94A3B8", linewidth=1.5, label="Historical Training Caseload (136 Weeks)")
     ax1.plot(t_test, test, color="#F8FAFC", linewidth=2.0, marker="o", markersize=3.5, label="Observed Test Holdout (20 Weeks)")
-    ax1.plot(t_test, sarima_preds, color="#06B6D4", linewidth=2.2, label="SARIMA(1,1,1)(1,0,0)[12] Forecast")
+    ax1.plot(t_test, sarima_preds, color="#06B6D4", linewidth=2.2, label=model_label + " Forecast")
     
     # 95% Confidence Interval Band
     ci_lower = sarima_ci[:, 0]
     ci_upper = sarima_ci[:, 1]
     ax1.fill_between(t_test, ci_lower, ci_upper, color="#06B6D4", alpha=0.2, label="95% Confidence Forecast Cone")
     
-    ax1.set_title("Panel A: Observed vs SARIMA Forecast with 95% CI Cone", fontsize=12, fontweight="bold", color="#F8FAFC", pad=10)
+    ax1.set_title("Panel A: Observed vs 52 Week Seasonal Forecast with 95% Interval", fontsize=12, fontweight="bold", color="#F8FAFC", pad=10)
     ax1.set_xlabel("Time (Weeks from 2023-01-01)", fontsize=10, color="#94A3B8")
     ax1.set_ylabel("Weekly Surgical Caseload", fontsize=10, color="#94A3B8")
     ax1.legend(loc="upper left", facecolor="#1E293B", edgecolor="#334155", fontsize=8.5)
@@ -299,12 +390,14 @@ def create_diagnostic_figure(series, train, test, sarima_preds, sarima_ci, metri
 
     # Panel 4: Model Comparison Bar Chart (RMSE & MAE)
     ax4 = axes[1, 1]
-    models = ["Naive\nPersistence", "4-Week\nMoving Avg", "Linear\nDrift", "SARIMA\n(1,1,1)(1,0,0)[12]"]
     m_dict = metrics["model_comparison"]
-    rmse_vals = [m_dict["naive_persistence"]["rmse"], m_dict["moving_average_4w"]["rmse"],
-                 m_dict["linear_drift"]["rmse"], m_dict["sarima_1_1_1_12"]["rmse"]]
-    mae_vals = [m_dict["naive_persistence"]["mae"], m_dict["moving_average_4w"]["mae"],
-                m_dict["linear_drift"]["mae"], m_dict["sarima_1_1_1_12"]["mae"]]
+    keys = [("naive_persistence", "Naive"), ("moving_average_4w", "4-Week\nMA"), ("linear_drift", "Linear"),
+            ("sarima_1_1_1_12", "SARIMA\n[12]"), ("sarima_0_1_1_x_0_1_1_52", "SARIMA\n[52]"),
+            ("sarimax_fourier_52", "SARIMAX\nFourier 52")]
+    keys = [(k, lab) for k, lab in keys if k in m_dict]
+    models = [lab for _, lab in keys]
+    rmse_vals = [m_dict[k]["rmse"] for k, _ in keys]
+    mae_vals = [m_dict[k]["mae"] for k, _ in keys]
     
     x = np.arange(len(models))
     w = 0.35
@@ -319,7 +412,7 @@ def create_diagnostic_figure(series, train, test, sarima_preds, sarima_ci, metri
         ax4.text(bar.get_x() + bar.get_width()/2., h + 0.1, f"{h:.2f}", ha="center", va="bottom", fontsize=9, fontweight="bold", color="#F8FAFC")
         
     ax4.set_xticks(x)
-    ax4.set_xticklabels(models, fontsize=9.5, color="#94A3B8")
+    ax4.set_xticklabels(models, fontsize=8.5, color="#94A3B8")
     ax4.set_title("Panel D: Model Performance Comparison (20-Week Test)", fontsize=12, fontweight="bold", color="#F8FAFC", pad=10)
     ax4.set_ylabel("Error Metric (Encounters)", fontsize=10, color="#94A3B8")
     ax4.legend(loc="upper right", facecolor="#1E293B", edgecolor="#334155", fontsize=9.0)
@@ -335,7 +428,9 @@ def create_diagnostic_figure(series, train, test, sarima_preds, sarima_ci, metri
 # ---------------------------------------------------------------------------
 # 5. VISUAL ASSET: SARIMA_WALK_FORWARD.GIF (< 3.5 MB, ~50 frames)
 # ---------------------------------------------------------------------------
-def create_sarima_walk_forward_gif(series):
+def create_sarima_walk_forward_gif(series, dates, spec):
+    t_all = np.arange(len(series))
+    dates = pd.DatetimeIndex(dates)
     frames = []
     # Walk-forward validation across the final 24 weeks
     start_train = 110
@@ -349,16 +444,16 @@ def create_sarima_walk_forward_gif(series):
         future_actual = series[split_pt:split_pt + 8]
         
         # Fit quick model
-        model = SARIMAX(train_sub, order=(1, 1, 1), seasonal_order=(1, 0, 0, 12),
-                        enforce_stationarity=False, enforce_invertibility=False)
-        res = model.fit(disp=False)
         forecast_len = min(8, len(series) - split_pt)
         if forecast_len <= 0:
             break
-            
-        fc_res = res.get_forecast(steps=forecast_len)
-        fc_mean = fc_res.predicted_mean
-        fc_ci = fc_res.conf_int(alpha=0.05)
+        res = fit_fourier_model(train_sub, t_all[:split_pt], dates[:split_pt],
+                                spec["fourier_pairs"], spec["holiday_flag"], tuple(spec["arima_order"]))
+        fut = slice(split_pt, split_pt + forecast_len)
+        fc_res = res.get_forecast(steps=forecast_len,
+                                  exog=build_exog(t_all[fut], dates[fut], spec["fourier_pairs"], spec["holiday_flag"]))
+        fc_mean = np.asarray(fc_res.predicted_mean)
+        fc_ci = np.asarray(fc_res.conf_int(alpha=0.05))
         
         # Rolling RMSE on current step
         cur_err = np.sqrt(np.mean((future_actual[:forecast_len] - fc_mean) ** 2)) if forecast_len > 0 else 0
@@ -375,7 +470,7 @@ def create_sarima_walk_forward_gif(series):
         
         ax.plot(t_hist, train_sub, color="#94A3B8", linewidth=1.5, label="Observed History")
         ax.plot(t_fore, series[split_pt:split_pt + forecast_len], color="#F8FAFC", marker="o", markersize=4, label="True Future Admissions")
-        ax.plot(t_fore, fc_mean, color="#06B6D4", linewidth=2.2, label="Walk-Forward SARIMA Forecast")
+        ax.plot(t_fore, fc_mean, color="#06B6D4", linewidth=2.2, label="Walk-Forward 52 Week SARIMAX Forecast")
         ax.fill_between(t_fore, fc_ci[:, 0], fc_ci[:, 1], color="#06B6D4", alpha=0.25, label="95% Confidence Cone")
         
         # Annotation overlay box
@@ -433,14 +528,14 @@ def create_social_preview(metrics):
     draw.text((130, 320), "TIME-SERIES METHODOLOGY", fill="#14B8A6")
     draw.text((130, 360), "- Augmented Dickey-Fuller Stationarity Test", fill="#E2E8F0")
     draw.text((130, 400), "- 52-Week Additive Seasonal Decomposition", fill="#E2E8F0")
-    draw.text((130, 440), "- SARIMA(1,1,1)(1,0,0)[12] vs three baselines", fill="#E2E8F0")
+    draw.text((130, 440), "- SARIMAX with 52 week Fourier terms vs baselines", fill="#E2E8F0")
     draw.text((130, 480), "- Residual ACF diagnostics on the holdout", fill="#E2E8F0")
 
     draw.rectangle([(660, 290), (1180, 520)], fill="#0B1120", outline="#10B981", width=1)
     draw.text((690, 320), "EMPIRICAL RESULTS (20-WEEK TEST)", fill="#10B981")
     m = metrics["model_comparison"]
-    draw.text((690, 360), f"- SARIMA RMSE: {m['sarima_1_1_1_12']['rmse']:.2f} (naive {m['naive_persistence']['rmse']:.2f}, 4-week MA {m['moving_average_4w']['rmse']:.2f})", fill="#E2E8F0")
-    draw.text((690, 400), f"- SARIMA MAE: {m['sarima_1_1_1_12']['mae']:.2f} | MAPE: {m['sarima_1_1_1_12']['mape_pct']:.1f}%", fill="#E2E8F0")
+    draw.text((690, 360), f"- 52w SARIMAX RMSE: {m['sarimax_fourier_52']['rmse']:.2f} (4-week MA {m['moving_average_4w']['rmse']:.2f}, naive {m['naive_persistence']['rmse']:.2f})", fill="#E2E8F0")
+    draw.text((690, 400), f"- 52w SARIMAX MAE: {m['sarimax_fourier_52']['mae']:.2f} | MAPE: {m['sarimax_fourier_52']['mape_pct']:.1f}%", fill="#E2E8F0")
     draw.text((690, 440), "- 95% Confidence Shaded Forecast Cones", fill="#E2E8F0")
     draw.text((690, 480), "- Synthetic data only, no patient records", fill="#E2E8F0")
 
@@ -453,8 +548,8 @@ def create_social_preview(metrics):
 
 if __name__ == "__main__":
     df = generate_36m_clinical_data(num_weeks=156, seed=42)
-    metrics, train, test, sarima_preds, sarima_ci = run_statistical_benchmark(df)
+    metrics, train, test, sarima_preds, sarima_ci, spec = run_statistical_benchmark(df)
     create_hero_svg(metrics)
     create_diagnostic_figure(df["surgical_procedures"].values.astype(float), train, test, sarima_preds, sarima_ci, metrics)
-    create_sarima_walk_forward_gif(df["surgical_procedures"].values.astype(float))
+    create_sarima_walk_forward_gif(df["surgical_procedures"].values.astype(float), df["encounter_week"], spec)
     create_social_preview(metrics)

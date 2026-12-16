@@ -97,7 +97,7 @@ FOURIER_GRID = [
 
 def fit_fourier_model(y, t, dates, k_terms, holiday, order):
     model = SARIMAX(y, exog=build_exog(t, dates, k_terms, holiday), order=order, trend="ct")
-    return model.fit(disp=False)
+    return model.fit(disp=False, maxiter=1000)
 
 
 def select_fourier_spec(y, t, dates):
@@ -145,7 +145,7 @@ def run_statistical_benchmark(df):
     # 4. SARIMA Model: SARIMA(1,1,1)(1,0,0,12) for fast stable convergence
     sarima = SARIMAX(train, order=(1, 1, 1), seasonal_order=(1, 0, 0, 12),
                      enforce_stationarity=False, enforce_invertibility=False)
-    sarima_fit = sarima.fit(disp=False)
+    sarima_fit = sarima.fit(disp=False, maxiter=1000)
     sarima_forecast_res = sarima_fit.get_forecast(steps=20)
     sarima_preds = sarima_forecast_res.predicted_mean
     sarima_ci = sarima_forecast_res.conf_int(alpha=0.05)
@@ -155,10 +155,11 @@ def run_statistical_benchmark(df):
     t_all = np.arange(n)
     airline = None
     try:
-        airline_fit = SARIMAX(train, order=(0, 1, 1), seasonal_order=(0, 1, 1, 52)).fit(disp=False)
+        airline_fit = SARIMAX(train, order=(0, 1, 1), seasonal_order=(0, 1, 1, 52)).fit(disp=False, maxiter=1000)
         airline = {
             "preds": np.asarray(airline_fit.get_forecast(steps=20).predicted_mean),
             "aic": float(airline_fit.aic), "bic": float(airline_fit.bic),
+            "converged": bool(airline_fit.mle_retvals.get("converged", False)),
         }
     except Exception as exc:
         print(f"SARIMA(0,1,1)(0,1,1)[52] failed: {exc}")
@@ -200,13 +201,15 @@ def run_statistical_benchmark(df):
             "sarima_1_1_1_12": {
                 **calc_metrics(test, sarima_preds),
                 "aic": round(float(sarima_fit.aic), 2),
-                "bic": round(float(sarima_fit.bic), 2)
+                "bic": round(float(sarima_fit.bic), 2),
+                "converged": bool(sarima_fit.mle_retvals.get("converged", False))
             },
             "sarimax_fourier_52": {
                 **calc_metrics(test, fourier_preds),
                 "aic": round(float(fourier_fit.aic), 2),
                 "bic": round(float(fourier_fit.bic), 2),
                 "spec": fourier_spec,
+                "converged": bool(fourier_fit.mle_retvals.get("converged", False)),
                 "selected_by": "lowest training AIC over %d candidates" % len(FOURIER_GRID)
             }
         }
@@ -214,7 +217,8 @@ def run_statistical_benchmark(df):
     if airline is not None:
         metrics["model_comparison"]["sarima_0_1_1_x_0_1_1_52"] = {
             **calc_metrics(test, airline["preds"]),
-            "aic": round(airline["aic"], 2), "bic": round(airline["bic"], 2)
+            "aic": round(airline["aic"], 2), "bic": round(airline["bic"], 2),
+            "converged": airline["converged"]
         }
     ranked = sorted(metrics["model_comparison"].items(), key=lambda kv: kv[1]["rmse"])
     metrics["lowest_holdout_rmse"] = ranked[0][0]

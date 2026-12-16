@@ -63,18 +63,18 @@ Jupyter is published on 127.0.0.1:8888 only. MySQL is not published to the host.
 | Moving average | mean of last 4 weeks | 6.41 | 5.25 | 14.4% |
 | Linear trend | first order fit | 10.10 | 9.32 | 24.9% |
 | SARIMA, 12 week season | (1,1,1)(1,0,0)[12], AIC 738.3, BIC 749.5 | 7.56 | 6.50 | 17.7% |
-| SARIMAX, 52 week Fourier | 1 Fourier pair + holiday flag, ARMA(1,1) errors, constant and trend, AIC 760.7, BIC 784.0 | 4.63 | 3.54 | 9.8% |
+| SARIMAX, 52 week Fourier | 3 Fourier pairs + holiday flag, ARMA(1,1) errors, constant and trend, AIC 726.0, BIC 761.0 | 3.10 | 2.50 | 6.8% |
 | **SARIMA, 52 week season** | **(0,1,1)(0,1,1)[52], AIC 486.7, BIC 494.0** | **2.60** | **2.10** | **5.5%** |
 
 ADF statistic on the 136 training weeks: -3.195 (p = 0.020), so the series is stationary at the 5% level.
 
 All numbers above come from `scripts/run_sarima_benchmark.py` and are written to `reports/sarima_benchmark_summary.json` on every run.
 
-**How I read these results.** The first version of this benchmark used a 12 week seasonal period on data with a 52 week annual cycle, and the 4 week moving average beat it. Refitting with a yearly season changes the result: SARIMA(0,1,1)(0,1,1)[52] has the lowest holdout error (RMSE 2.60 against 6.41 for the moving average), and the 52 week Fourier model is second (RMSE 4.63).
+**How I read these results.** The first version of this benchmark used a 12 week seasonal period on data with a 52 week annual cycle, and the 4 week moving average beat it. Refitting with a yearly season changes the result: SARIMA(0,1,1)(0,1,1)[52] has the lowest holdout error (RMSE 2.60 against 6.41 for the moving average), and the 52 week Fourier model is second (RMSE 3.10). Every reported model converged (the report records this per model), and the optimizer runs up to 1,000 iterations so the result does not depend on an early stop.
 
 Caveats I want a reviewer to see:
 
-- The Fourier model was chosen by training AIC across 24 candidates (1 to 4 Fourier pairs, with or without the holiday flag, three ARMA orders), never by holdout error.
+- The Fourier model was chosen by training AIC across 24 candidates (1 to 4 Fourier pairs, with or without the holiday flag, three ARMA orders), never by holdout error. Repeat runs on GitHub Actions agree to within 0.01 RMSE.
 - The holiday flag marks mid December to mid January, which is close to how the synthetic generator builds its holiday dip. On real data that flag would need to come from a real calendar, and the gain may be smaller.
 - With 136 training weeks, the [52] model has under three full seasons. statsmodels warns that it has too few observations to estimate seasonal starting parameters, so treat its fit as fragile.
 - AIC is not comparable across these rows, because seasonal differencing changes the sample the likelihood is computed on. Compare them on the holdout columns only.
